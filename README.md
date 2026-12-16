@@ -88,3 +88,25 @@ src/
 ├── lib/                 # Utility functions and helpers
 demos/                   # Demo guides and templates
 ```
+
+## Upload demo security
+
+The upload component previews files locally and simulates progress. It does not
+upload, scan, optimize, or store images. Client checks allow JPEG, PNG, GIF, and
+WebP files with matching declared MIME types and extensions, reject empty files
+and files larger than 10 MiB, and enforce the total selected-file limit across
+drops. Rejected files are reported in the UI. Removing files or leaving the page
+releases preview URLs and progress timers.
+
+These client-side checks are usability safeguards, not proof of safe file
+contents. Before implementing a real upload endpoint, require server-side
+authentication and authorization, bounded request ingestion, content-signature
+verification, full image decoding and re-encoding with pixel/frame limits,
+private quarantine storage, and distributed rate limits and storage quotas.
+Render photo titles and tags as React text rather than untrusted HTML.
+
+Run the upload-selection regression tests with Node.js 22.18+:
+
+```bash
+node --test src/lib/upload-validation.test.mjs
+```

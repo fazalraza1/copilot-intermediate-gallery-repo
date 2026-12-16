@@ -1,9 +1,10 @@
 'use client';
 
-import { useCallback, useState } from 'react';
-import { useDropzone } from 'react-dropzone';
-import { Upload, X, Image as ImageIcon, CheckCircle } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useDropzone, type FileRejection } from 'react-dropzone';
+import { Upload, X, CheckCircle } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { MAX_UPLOAD_SIZE, UPLOAD_TYPES, validateUploadSelection } from '@/lib/upload-validation';
 
 interface UploadedFile {
   id: string;
@@ -21,10 +22,37 @@ interface UploadZoneProps {
 
 export function UploadZone({ onUpload, maxFiles = 10, className = "" }: UploadZoneProps) {
   const [uploadedFiles, setUploadedFiles] = useState<UploadedFile[]>([]);
+  const [errors, setErrors] = useState<string[]>([]);
+  const resources = useRef(new Map<string, {
+    preview: string;
+    interval: ReturnType<typeof setInterval>;
+    timeout: ReturnType<typeof setTimeout>;
+  }>());
 
-  const onDrop = useCallback((acceptedFiles: File[]) => {
-    const newFiles = acceptedFiles.map(file => ({
-      id: Math.random().toString(36).substring(2),
+  useEffect(() => {
+    const activeResources = resources.current;
+    return () => {
+      activeResources.forEach(({ preview, interval, timeout }) => {
+        clearInterval(interval);
+        clearTimeout(timeout);
+        URL.revokeObjectURL(preview);
+      });
+      activeResources.clear();
+    };
+  }, []);
+
+  const onDrop = useCallback((acceptedFiles: File[], rejectedFiles: FileRejection[]) => {
+    // Reserve capacity synchronously, including drops before React renders again.
+    const selection = validateUploadSelection(acceptedFiles, resources.current.size, maxFiles);
+    setErrors([
+      ...selection.errors,
+      ...rejectedFiles.map(({ file, errors }) =>
+        `${file.name}: ${errors.map(error => error.message).join(' ')}`,
+      ),
+    ]);
+
+    const newFiles = selection.files.map(file => ({
+      id: crypto.randomUUID(),
       file,
       preview: URL.createObjectURL(file),
       status: 'uploading' as const,
@@ -45,7 +73,7 @@ export function UploadZone({ onUpload, maxFiles = 10, className = "" }: UploadZo
         );
       }, 200);
 
-      setTimeout(() => {
+      const timeout = setTimeout(() => {
         clearInterval(interval);
         setUploadedFiles(prev => 
           prev.map(f => 
@@ -55,28 +83,36 @@ export function UploadZone({ onUpload, maxFiles = 10, className = "" }: UploadZo
           )
         );
       }, 2000);
+
+      resources.current.set(fileObj.id, {
+        preview: fileObj.preview,
+        interval,
+        timeout,
+      });
     });
 
-    onUpload?.(acceptedFiles);
-  }, [onUpload]);
+    if (selection.files.length > 0) {
+      onUpload?.(selection.files);
+    }
+  }, [onUpload, maxFiles]);
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
-    accept: {
-      'image/*': ['.jpeg', '.jpg', '.png', '.gif', '.webp']
-    },
-    maxFiles,
+    accept: UPLOAD_TYPES,
+    maxSize: MAX_UPLOAD_SIZE,
+    minSize: 1,
     multiple: true,
   });
 
   const removeFile = (id: string) => {
-    setUploadedFiles(prev => {
-      const file = prev.find(f => f.id === id);
-      if (file) {
-        URL.revokeObjectURL(file.preview);
-      }
-      return prev.filter(f => f.id !== id);
-    });
+    const resource = resources.current.get(id);
+    if (resource) {
+      clearInterval(resource.interval);
+      clearTimeout(resource.timeout);
+      URL.revokeObjectURL(resource.preview);
+      resources.current.delete(id);
+    }
+    setUploadedFiles(prev => prev.filter(file => file.id !== id));
   };
 
   return (
@@ -105,11 +141,20 @@ export function UploadZone({ onUpload, maxFiles = 10, className = "" }: UploadZo
               Drag and drop your images here, or click to browse
             </p>
             <p className="text-sm text-slate-400 dark:text-slate-500 mt-2">
-              Supports JPEG, PNG, GIF, WebP up to 10MB each
+              Supports JPEG, PNG, GIF, WebP up to 10MB each. Maximum {maxFiles} images.
+            </p>
+            <p className="text-sm text-slate-400 dark:text-slate-500 mt-2">
+              Demo only: images are previewed locally, not uploaded or stored.
             </p>
             </div>
           </div>
         </div>
+
+      {errors.length > 0 && (
+        <div role="alert" className="mt-4 text-sm text-red-600 dark:text-red-400">
+          {errors.map((error, index) => <p key={index}>{error}</p>)}
+        </div>
+      )}
 
       {/* Upload Progress */}
       <AnimatePresence>
@@ -173,7 +218,7 @@ export function UploadZone({ onUpload, maxFiles = 10, className = "" }: UploadZo
                     {fileObj.status === 'success' && (
                       <div className="flex items-center gap-2 text-green-600 text-sm">
                         <CheckCircle className="h-4 w-4" />
-                        <span>Upload complete</span>
+                        <span>Demo upload complete</span>
                       </div>
                     )}
                   </div>
